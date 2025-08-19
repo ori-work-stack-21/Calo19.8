@@ -636,6 +636,7 @@ model WaterIntake {
 
   @@unique([user_id, date])
   @@index([user_id, date])
+  @@map("WaterIntake")
 }
 
 model DailyGoal {

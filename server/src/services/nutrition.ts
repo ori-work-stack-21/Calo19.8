@@ -8,6 +8,9 @@ import { asJsonObject, mapExistingMealToPrismaInput } from "../utils/nutrition";
 const userStatsCache = new Map<string, { data: any; timestamp: number }>();
 const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
 
+// Water intake update locks to prevent race conditions
+const waterUpdateLocks = new Map<string, Promise<any>>();
+
 function transformMealForClient(meal: any) {
   const additives = meal.additives_json || {};
   const feedback = additives.feedback || {};
@@ -66,6 +69,87 @@ function transformMealForClient(meal: any) {
   };
 }
 
+// Helper function to handle water intake updates with proper locking
+export async function updateWaterIntakeWithLock(
+  userId: string,
+  increment: number,
+  date: Date
+): Promise<any> {
+  const lockKey = `${userId}_${date.toISOString().split('T')[0]}`;
+  
+  // If there's already an update in progress for this user/date, wait for it
+  if (waterUpdateLocks.has(lockKey)) {
+    console.log("🔒 Waiting for existing water update to complete...");
+    await waterUpdateLocks.get(lockKey);
+  }
+  
+  // Create new update promise
+  const updatePromise = (async () => {
+    try {
+      console.log(`💧 Processing water update: userId=${userId}, increment=${increment}, date=${date.toISOString().split('T')[0]}`);
+      
+      const startOfDay = new Date(
+        date.getFullYear(),
+        date.getMonth(),
+        date.getDate()
+      );
+
+      // Use a transaction with explicit locking
+      const result = await prisma.$transaction(
+        async (tx) => {
+          // Get current record with FOR UPDATE lock (PostgreSQL)
+          const existing = await tx.$queryRaw`
+            SELECT * FROM "WaterIntake" 
+            WHERE "user_id" = ${userId} AND "date" = ${startOfDay}
+            FOR UPDATE
+          ` as any[];
+
+          const currentRecord = existing[0];
+          const currentCups = currentRecord?.cups_consumed || 0;
+          const newCups = Math.max(0, Math.min(25, currentCups + increment));
+          const newMilliliters = newCups * 250;
+
+          if (currentRecord) {
+            // Update existing record
+            return await tx.waterIntake.update({
+              where: { id: currentRecord.id },
+              data: {
+                cups_consumed: newCups,
+                milliliters_consumed: newMilliliters,
+                updated_at: new Date(),
+              },
+            });
+          } else {
+            // Create new record
+            return await tx.waterIntake.create({
+              data: {
+                user_id: userId,
+                date: startOfDay,
+                cups_consumed: newCups,
+                milliliters_consumed: newMilliliters,
+              },
+            });
+          }
+        },
+        {
+          isolationLevel: 'Serializable', // Highest isolation level
+          timeout: 10000, // 10 second timeout
+        }
+      );
+
+      console.log(`✅ Water intake updated successfully: ${result.cups_consumed} cups`);
+      return result;
+    } finally {
+      // Always remove the lock when done
+      waterUpdateLocks.delete(lockKey);
+    }
+  })();
+  
+  // Store the promise so other requests can wait for it
+  waterUpdateLocks.set(lockKey, updatePromise);
+  
+  return updatePromise;
+}
 // QUOTA CHECKS REMOVED - NO LIMITS ENFORCED
 
 export class NutritionService {

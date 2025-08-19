@@ -1,1868 +1,1010 @@
-import React, {
-  useState,
-  useEffect,
-  useCallback,
-  useMemo,
-  useRef,
-} from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  RefreshControl,
-  Dimensions,
-  ActivityIndicator,
-  Image,
-  StatusBar,
-  I18nManager,
   Alert,
+  ActivityIndicator,
+  RefreshControl,
+  Animated,
+  Dimensions,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useSelector, useDispatch } from "react-redux";
-import { router } from "expo-router";
-import { useFocusEffect, useTheme } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
-import {
-  Target,
-  Flame,
-  Droplets,
-  Zap,
-  ChevronLeft,
-  TrendingUp,
-  Clock,
-  Award,
-  Plus,
-  Camera,
-  ChartBar as BarChart3,
-  Check,
-  Trophy,
-  Star,
-  Calendar,
-} from "lucide-react-native";
-import { api, APIError } from "@/src/services/api";
-import { RootState, AppDispatch } from "@/src/store";
-import { fetchMeals } from "../../src/store/mealSlice";
+import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { useLanguage } from "@/src/i18n/context/LanguageContext";
+import { useTheme } from "@/src/context/ThemeContext";
+import { useSelector, useDispatch } from "react-redux";
+import { RootState, AppDispatch } from "@/src/store";
+import { fetchMeals } from "@/src/store/mealSlice";
+import { api } from "@/src/services/api";
+import {
+  Plus,
+  Minus,
+  Camera,
+  TrendingUp,
+  Target,
+  Droplets,
+  Flame,
+  Activity,
+  Award,
+  Calendar,
+  Clock,
+  ChevronRight,
+  Zap,
+  Star,
+  Trophy,
+  Heart,
+  Sparkles,
+} from "lucide-react-native";
 import LoadingScreen from "@/components/LoadingScreen";
-import ErrorBoundary from "@/components/ErrorBoundary";
 import XPNotification from "@/components/XPNotification";
-import { Colors, EmeraldSpectrum } from "@/constants/Colors";
-import { getStatistics } from "@/src/store/calendarSlice";
 
-// Enable RTL support
-I18nManager.allowRTL(true);
-
-const { width } = Dimensions.get("window");
-
-interface UserStats {
-  totalMeals: number;
-  totalCalories: number;
-  avgCaloriesPerDay: number;
-  streakDays: number;
-  xp?: number;
-  level?: number;
-  bestStreak?: number;
-}
+const { width: screenWidth } = Dimensions.get("window");
 
 interface DailyGoals {
   calories: number;
-  protein: number;
-  carbs: number;
-  fat: number;
-  targetCalories: number;
-  targetProtein: number;
-  targetCarbs: number;
-  targetFat: number;
+  protein_g: number;
+  carbs_g: number;
+  fats_g: number;
+  fiber_g: number;
+  sodium_mg: number;
+  sugar_g: number;
+  water_ml: number;
 }
 
-interface GoalProgress {
-  type: "calories" | "protein" | "water" | "steps";
-  current: number;
-  target: number;
-  unit: string;
-  color: string;
-  icon: React.ReactNode;
-  label: string;
+interface WaterIntake {
+  cups_consumed: number;
+  milliliters_consumed: number;
 }
 
-const HomeScreen = React.memo(() => {
+interface UserStats {
+  totalMeals: number;
+  todayWaterIntake: number;
+  totalAchievements: number;
+  best_streak: number;
+  current_streak: number;
+  totalPoints: number;
+  memberSince: string;
+  subscriptionType: string;
+  questionnaireCompleted: boolean;
+  hasActiveMenu: boolean;
+}
+
+export default function HomeScreen() {
+  const { t } = useTranslation();
+  const { language, isRTL } = useLanguage();
+  const { colors } = useTheme();
+  const router = useRouter();
   const dispatch = useDispatch<AppDispatch>();
 
-  // Move the useMemo selectors INSIDE the component
-  const selectMealState = useMemo(
-    () => (state: RootState) => ({
-      meals: state.meal.meals,
-      isLoading: state.meal.isLoading,
-    }),
-    []
+  // Redux state
+  const { user } = useSelector((state: RootState) => state.auth);
+  const { meals, isLoading: mealsLoading } = useSelector(
+    (state: RootState) => state.meal
   );
 
-  const selectAuthState = useMemo(
-    () => (state: RootState) => ({
-      user: state.auth.user,
-    }),
-    []
-  );
+  // Local state
+  const [dailyGoals, setDailyGoals] = useState<DailyGoals>({
+    calories: 2000,
+    protein_g: 120,
+    carbs_g: 250,
+    fats_g: 67,
+    fiber_g: 25,
+    sodium_mg: 2300,
+    sugar_g: 50,
+    water_ml: 2500,
+  });
 
-  const { meals, isLoading } = useSelector(selectMealState);
-  const { user } = useSelector(selectAuthState);
-  const { colors } = useTheme();
-  // ALL HOOKS MUST BE DECLARED FIRST - BEFORE ANY CONDITIONAL LOGIC
+  const [waterIntake, setWaterIntake] = useState<WaterIntake>({
+    cups_consumed: 0,
+    milliliters_consumed: 0,
+  });
+
   const [userStats, setUserStats] = useState<UserStats>({
     totalMeals: 0,
-    totalCalories: 0,
-    avgCaloriesPerDay: 0,
-    streakDays: 0,
-    xp: 0,
-    level: 1,
-    bestStreak: 0,
+    todayWaterIntake: 0,
+    totalAchievements: 0,
+    best_streak: 0,
+    current_streak: 0,
+    totalPoints: 0,
+    memberSince: new Date().toISOString(),
+    subscriptionType: "free",
+    questionnaireCompleted: false,
+    hasActiveMenu: false,
   });
-  const [dailyGoals, setDailyGoals] = useState<DailyGoals>({
-    calories: 0,
-    protein: 0,
-    carbs: 0,
-    fat: 0,
-    targetCalories: 1800,
-    targetProtein: 120,
-    targetCarbs: 200,
-    targetFat: 60,
-  });
+
+  const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [isDataLoading, setIsDataLoading] = useState(false);
-  const [initialLoading, setInitialLoading] = useState(true);
-  const [waterCups, setWaterCups] = useState(0);
-  const [language, setLanguage] = useState<"he" | "en">("he");
-  const [waterSyncErrors, setWaterSyncErrors] = useState<string[]>([]);
-  const [waterSyncInProgress, setWaterSyncInProgress] = useState(false);
-  const [dataError, setDataError] = useState<string | null>(null);
-  const [retryCount, setRetryCount] = useState(0);
-  const [userStatsLoading, setUserStatsLoading] = useState(false);
-  const [userStatsError, setUserStatsError] = useState<string | null>(null);
-
-  // XP Notification State
+  const [isUpdatingWater, setIsUpdatingWater] = useState(false);
   const [showXPNotification, setShowXPNotification] = useState(false);
-  const [xpNotificationData, setXPNotificationData] = useState<{
-    xpGained: number;
-    leveledUp?: boolean;
-    newLevel?: number;
-    newAchievements?: any[];
-  }>({ xpGained: 0 });
+  const [xpNotificationData, setXPNotificationData] = useState({
+    xpGained: 0,
+    leveledUp: false,
+    newLevel: 0,
+    newAchievements: [],
+  });
 
-  const { t } = useTranslation();
-  const { isRTL } = useLanguage();
+  // Animation values
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const slideAnim = useRef(new Animated.Value(50)).current;
 
-  const toggleLanguage = () => {
-    setLanguage((prev) => (prev === "he" ? "en" : "he"));
+  // Refs for preventing rapid requests
+  const waterUpdateTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const lastWaterUpdateRef = useRef<number>(0);
+  const pendingWaterUpdateRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    loadInitialData();
+    startAnimations();
+  }, []);
+
+  const startAnimations = () => {
+    Animated.parallel([
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 800,
+        useNativeDriver: true,
+      }),
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 600,
+        useNativeDriver: true,
+      }),
+    ]).start();
   };
 
-  // utils/formatTime.ts
-  const formatTime = (dateString: string) => {
-    const date = new Date(dateString);
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-    const hours = String(date.getHours()).padStart(2, "0");
-    const minutes = String(date.getMinutes()).padStart(2, "0");
-    return `${year}-${month}-${day} ${hours}:${minutes}`;
-  };
-
-  // Refs for preventing overlapping loads and caching
-  const isLoadingRef = useRef(false);
-  const lastDataLoadRef = useRef<number>(0);
-  const lastFocusTimeRef = useRef<number>(0);
-  const abortControllerRef = useRef<AbortController | null>(null);
-
-  // Memoized calculations to prevent unnecessary re-renders
-  const processedMealsData = useMemo(() => {
-    if (!meals || meals.length === 0) {
-      return {
-        recentMeals: [],
-        todaysMeals: [],
-        dailyTotals: { calories: 0, protein: 0, carbs: 0, fat: 0 },
-      };
+  const loadInitialData = async () => {
+    try {
+      setIsLoading(true);
+      await Promise.all([
+        loadDailyGoals(),
+        loadWaterIntake(),
+        loadUserStats(),
+        dispatch(fetchMeals()),
+      ]);
+    } catch (error) {
+      console.error("Error loading initial data:", error);
+    } finally {
+      setIsLoading(false);
     }
+  };
 
-    const sortedMeals = [...meals].sort(
-      (a, b) =>
-        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-    );
+  const loadDailyGoals = async () => {
+    try {
+      const response = await api.get("/daily-goals");
+      if (response.data.success) {
+        setDailyGoals(response.data.data);
+      }
+    } catch (error) {
+      console.error("Error loading daily goals:", error);
+    }
+  };
 
+  const loadWaterIntake = async () => {
+    try {
+      const today = new Date().toISOString().split("T")[0];
+      const response = await api.get(`/nutrition/water-intake/${today}`);
+      if (response.data.success) {
+        setWaterIntake(response.data.data);
+      }
+    } catch (error) {
+      console.error("Error loading water intake:", error);
+    }
+  };
+
+  const loadUserStats = async () => {
+    try {
+      const response = await api.get("/user/stats");
+      if (response.data.success) {
+        setUserStats(response.data.data);
+      }
+    } catch (error) {
+      console.error("Error loading user stats:", error);
+    }
+  };
+
+  // Optimized water intake update with debouncing and race condition prevention
+  const updateWaterIntake = useCallback(
+    async (increment: number) => {
+      // Prevent rapid successive calls
+      const now = Date.now();
+      if (now - lastWaterUpdateRef.current < 300) {
+        console.log("🚫 Preventing rapid water update");
+        return;
+      }
+      lastWaterUpdateRef.current = now;
+
+      // If there's already a pending update, accumulate the increment
+      if (pendingWaterUpdateRef.current !== null) {
+        pendingWaterUpdateRef.current += increment;
+        return;
+      }
+
+      // Set the pending increment
+      pendingWaterUpdateRef.current = increment;
+
+      // Optimistic update for immediate UI feedback
+      const newCups = Math.max(0, Math.min(25, waterIntake.cups_consumed + increment));
+      setWaterIntake(prev => ({
+        cups_consumed: newCups,
+        milliliters_consumed: newCups * 250,
+      }));
+
+      // Clear any existing timeout
+      if (waterUpdateTimeoutRef.current) {
+        clearTimeout(waterUpdateTimeoutRef.current);
+      }
+
+      // Debounce the actual API call
+      waterUpdateTimeoutRef.current = setTimeout(async () => {
+        const finalIncrement = pendingWaterUpdateRef.current;
+        pendingWaterUpdateRef.current = null;
+
+        if (finalIncrement === null || finalIncrement === 0) {
+          return;
+        }
+
+        try {
+          setIsUpdatingWater(true);
+          console.log("💧 Sending water update with increment:", finalIncrement);
+
+          const response = await api.post("/nutrition/water-intake", {
+            increment: finalIncrement,
+          });
+
+          if (response.data.success) {
+            // Update with server response to ensure consistency
+            setWaterIntake(response.data.data);
+
+            // Handle XP and achievements
+            if (response.data.xpAwarded > 0) {
+              setXPNotificationData({
+                xpGained: response.data.xpAwarded,
+                leveledUp: response.data.leveledUp || false,
+                newLevel: response.data.newLevel || 0,
+                newAchievements: response.data.newAchievements || [],
+              });
+              setShowXPNotification(true);
+            }
+
+            console.log("✅ Water intake updated successfully");
+          } else {
+            throw new Error(response.data.error || "Failed to update water intake");
+          }
+        } catch (error: any) {
+          console.error("💥 Water intake update error:", error);
+          
+          // Revert optimistic update on error
+          await loadWaterIntake();
+          
+          Alert.alert(
+            "Error",
+            error.response?.data?.error || 
+            error.message || 
+            "Failed to update water intake. Please try again."
+          );
+        } finally {
+          setIsUpdatingWater(false);
+        }
+      }, 500); // 500ms debounce
+    },
+    [waterIntake.cups_consumed]
+  );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await loadInitialData();
+    setRefreshing(false);
+  };
+
+  const calculateTodayNutrition = () => {
     const today = new Date().toISOString().split("T")[0];
     const todayMeals = meals.filter((meal) =>
       meal.created_at.startsWith(today)
     );
 
-    const dailyTotals = todayMeals.reduce(
+    return todayMeals.reduce(
       (acc, meal) => ({
         calories: acc.calories + (meal.calories || 0),
         protein: acc.protein + (meal.protein || 0),
         carbs: acc.carbs + (meal.carbs || 0),
         fat: acc.fat + (meal.fat || 0),
+        mealCount: acc.mealCount + 1,
       }),
-      { calories: 0, protein: 0, carbs: 0, fat: 0 }
+      { calories: 0, protein: 0, carbs: 0, fat: 0, mealCount: 0 }
     );
-
-    return {
-      recentMeals: sortedMeals.slice(0, 4),
-      todaysMeals: todayMeals,
-      dailyTotals,
-    };
-  }, [meals]);
-
-  // Update daily goals when processed data changes
-  const updateDailyGoals = useCallback(() => {
-    setDailyGoals((prev) => ({
-      ...prev,
-      ...processedMealsData.dailyTotals,
-    }));
-  }, [processedMealsData.dailyTotals]);
-
-  // Optimized data loading with debouncing
-  const loadAllData = useCallback(
-    async (force = false) => {
-      if (!user?.user_id || isLoadingRef.current) return;
-
-      const now = Date.now();
-      const MIN_RELOAD_INTERVAL = 30 * 1000; // 30 seconds minimum between loads
-
-      if (!force && now - lastDataLoadRef.current < MIN_RELOAD_INTERVAL) {
-        return;
-      }
-
-      isLoadingRef.current = true;
-      setIsDataLoading(true);
-      setDataError(null);
-
-      try {
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("Request timeout")), 15000)
-        );
-
-        const [mealsResult] = await Promise.allSettled([
-          Promise.race([dispatch(fetchMeals()).unwrap(), timeoutPromise]),
-        ]);
-
-        if (mealsResult.status === "rejected") {
-          console.error("Meals loading failed:", mealsResult.reason);
-          setDataError("Failed to load meals data");
-        }
-
-        setRetryCount(0);
-      } catch (error) {
-        console.error("Error loading data:", error);
-        setDataError(
-          error instanceof APIError ? error.message : "Failed to load data"
-        );
-        setRetryCount((prev) => prev + 1);
-      } finally {
-        setIsDataLoading(false);
-        setInitialLoading(false);
-        isLoadingRef.current = false;
-      }
-    },
-    [user?.user_id, dispatch, retryCount]
-  );
-
-  // Optimized refresh with proper state management
-  const onRefresh = useCallback(async () => {
-    if (refreshing) return;
-
-    setRefreshing(true);
-    try {
-      await loadAllData(true);
-    } finally {
-      setRefreshing(false);
-    }
-  }, [loadAllData, refreshing]);
-
-  // Water tracking functions with optimistic updates
-  const [optimisticWaterCups, setOptimisticWaterCups] = useState(0);
-  const [pendingSyncActions, setPendingSyncActions] = useState<
-    Array<{ id: string; delta: number; timestamp: number }>
-  >([]);
-
-  const loadWaterIntake = useCallback(async () => {
-    if (!user?.user_id) return;
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-
-    try {
-      const today = new Date().toISOString().split("T")[0];
-      const response = await api.get(`/nutrition/water-intake/${today}`, {
-        signal: controller.signal,
-      });
-      if (response.data.success) {
-        const serverCups = response.data.data.cups_consumed || 0;
-        setWaterCups(serverCups);
-        setOptimisticWaterCups(serverCups);
-      }
-    } catch (error: any) {
-      if (error.name === "AbortError") {
-        console.log("Water intake request aborted");
-        return;
-      }
-      console.error("Error loading water intake:", error);
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  }, [user?.user_id]);
-
-  const syncWaterWithServer = async (totalCups: number, actionId: string) => {
-    if (!user?.user_id || waterSyncInProgress) return;
-
-    setWaterSyncInProgress(true);
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-
-    try {
-      const today = new Date().toISOString().split("T")[0];
-      const response = await api.post(
-        "/nutrition/water-intake",
-        {
-          cups_consumed: totalCups,
-          date: today,
-        },
-        {
-          signal: controller.signal,
-        }
-      );
-
-      if (response.data.success) {
-        setWaterCups(totalCups);
-
-        if (
-          response.data.xpAwarded > 0 ||
-          response.data.newAchievements?.length > 0
-        ) {
-          setXPNotificationData({
-            xpGained: response.data.xpAwarded || 0,
-            leveledUp: response.data.leveledUp,
-            newLevel: response.data.newLevel,
-            newAchievements: response.data.newAchievements || [],
-          });
-          setShowXPNotification(true);
-        }
-
-        setPendingSyncActions((prev) =>
-          prev.filter((action) => action.id !== actionId)
-        );
-
-        setWaterSyncErrors((prev) =>
-          prev.filter((error) => !error.includes(actionId))
-        );
-      }
-    } catch (error: any) {
-      if (error.name === "AbortError") {
-        console.log("Water sync request aborted");
-        return;
-      }
-      console.error("Error syncing water intake:", error);
-
-      setWaterSyncErrors((prev) => [
-        ...prev,
-        `Sync failed for action ${actionId}`,
-      ]);
-    } finally {
-      clearTimeout(timeoutId);
-      setWaterSyncInProgress(false);
-    }
   };
 
-  const optimisticWaterUpdate = (delta: number) => {
-    const goalMaxCups = 10;
-    if (delta > 0 && optimisticWaterCups >= goalMaxCups) return;
-    if (delta < 0 && optimisticWaterCups <= 0) return;
+  const todayNutrition = calculateTodayNutrition();
+  const waterProgress = (waterIntake.cups_consumed / 8) * 100;
+  const calorieProgress = (todayNutrition.calories / dailyGoals.calories) * 100;
 
-    const actionId = Date.now().toString();
-    const newTotal = Math.max(
-      0,
-      Math.min(goalMaxCups, optimisticWaterCups + delta)
-    );
-
-    setOptimisticWaterCups(newTotal);
-
-    setPendingSyncActions((prev) => [
-      ...prev,
-      {
-        id: actionId,
-        delta,
-        timestamp: Date.now(),
-      },
-    ]);
-
-    setTimeout(() => {
-      syncWaterWithServer(newTotal, actionId);
-    }, 500);
-  };
-
-  const incrementWater = () => {
-    if (optimisticWaterCups >= 10) return;
-    optimisticWaterUpdate(1);
-  };
-
-  const decrementWater = useCallback(() => {
-    optimisticWaterUpdate(-1);
-  }, [optimisticWaterCups]);
-
-  const retryFailedSyncs = () => {
-    pendingSyncActions.forEach((action) => {
-      syncWaterWithServer(optimisticWaterCups, action.id);
-    });
-    setWaterSyncErrors([]);
-  };
-
-  const dismissWaterErrors = () => {
-    setWaterSyncErrors([]);
-  };
-
-  // Goal progress data
-  const goalProgress: GoalProgress[] = useMemo(
-    () => [
-      {
-        type: "calories",
-        current: dailyGoals.calories,
-        target: dailyGoals.targetCalories,
-        unit: t("meals.kcal") || "kcal",
-        color: EmeraldSpectrum.emerald600,
-        icon: <Flame size={24} color={EmeraldSpectrum.emerald600} />,
-        label: t("meals.calories") || "Calories",
-      },
-      {
-        type: "protein",
-        current: dailyGoals.protein,
-        target: dailyGoals.targetProtein,
-        unit: "g",
-        color: EmeraldSpectrum.emerald700,
-        icon: <Zap size={24} color={EmeraldSpectrum.emerald700} />,
-        label: t("meals.protein") || "Protein",
-      },
-      {
-        type: "water",
-        current: optimisticWaterCups * 250,
-        target: 2500,
-        unit: "ml",
-        color: EmeraldSpectrum.emerald500,
-        icon: <Droplets size={24} color={EmeraldSpectrum.emerald500} />,
-        label: t("home.water") || "Water",
-      },
-    ],
-    [dailyGoals, optimisticWaterCups, t]
-  );
-
-  // Calculate time-based progress
-  const currentHour = new Date().getHours();
-  const hoursLeft = 24 - currentHour;
-  const expectedCaloriesByNow = (goalProgress[0].target * currentHour) / 24;
-  const calorieStatus =
-    goalProgress[0].current > expectedCaloriesByNow
-      ? "ahead"
-      : goalProgress[0].current < expectedCaloriesByNow * 0.8
-      ? "behind"
-      : "onTrack";
-
-  // EFFECTS SECTION
-  useEffect(() => {
-    updateDailyGoals();
-  }, [updateDailyGoals]);
-
-  useEffect(() => {
-    if (user?.user_id && initialLoading) {
-      loadAllData(true);
-      loadWaterIntake();
-    }
-  }, [user?.user_id, loadAllData, initialLoading, loadWaterIntake]);
-
-  useEffect(() => {
-    setOptimisticWaterCups(waterCups);
-  }, [waterCups]);
-
-  // Cleanup effect for abort controllers
-  useEffect(() => {
-    return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-    };
-  }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      if (!user?.user_id || initialLoading) return;
-
-      const now = Date.now();
-      const FOCUS_RELOAD_THROTTLE = 30 * 1000;
-
-      if (now - lastFocusTimeRef.current > FOCUS_RELOAD_THROTTLE) {
-        lastFocusTimeRef.current = now;
-        loadAllData();
-      }
-    }, [user?.user_id, initialLoading, loadAllData])
-  );
-
-  // Render functions
-  const renderGoalGauge = (goal: GoalProgress) => {
-    const percentage = Math.min((goal.current / goal.target) * 100, 100);
-    const remaining = Math.max(goal.target - goal.current, 0);
-
+  if (isLoading) {
     return (
-      <View style={styles.gaugeContainer}>
-        <LinearGradient
-          colors={[`${goal.color}15`, `${goal.color}05`]}
-          style={styles.gaugeGradient}
-        >
-          <View style={styles.gaugeHeader}>
-            <View style={styles.gaugeIconContainer}>{goal.icon}</View>
-            <View style={styles.gaugeInfo}>
-              <Text style={styles.gaugeLabel}>{goal.label}</Text>
-              <Text style={styles.gaugeCurrent}>
-                {goal.current.toLocaleString()}
-                {goal.unit}
-              </Text>
-            </View>
-            <View style={styles.gaugePercentage}>
-              <Text style={[styles.gaugePercentageText, { color: goal.color }]}>
-                {percentage.toFixed(0)}%
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.gaugeProgressContainer}>
-            <View style={styles.gaugeProgressBg}>
-              <LinearGradient
-                colors={[goal.color, `${goal.color}80`]}
-                style={[styles.gaugeProgressFill, { width: `${percentage}%` }]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-              />
-            </View>
-          </View>
-
-          <View style={styles.gaugeFooter}>
-            <Text style={styles.gaugeTarget}>
-              {t("home.target") || "Target"}: {goal.target.toLocaleString()}
-              {goal.unit}
-            </Text>
-            {remaining > 0 ? (
-              <Text style={[styles.gaugeRemaining, { color: goal.color }]}>
-                {`${remaining.toLocaleString()}${goal.unit} ${
-                  t("home.remaining") || "remaining"
-                }`}
-              </Text>
-            ) : (
-              <View style={styles.completedContainer}>
-                <Check size={18} color="green" strokeWidth={2} />
-                <Text style={styles.completedText}>
-                  {t("home.completed") || "Completed"}
-                </Text>
-              </View>
-            )}
-          </View>
-        </LinearGradient>
-      </View>
-    );
-  };
-
-  // User Stats Render Function
-  const renderUserStats = () => (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>
-        {t("home.user_stats") || "Your Progress"}
-      </Text>
-
-      {userStatsError && (
-        <View style={styles.statsErrorBanner}>
-          <Text style={styles.statsErrorText}>{userStatsError}</Text>
-        </View>
-      )}
-
-      <View style={styles.statsMainContainer}>
-        <LinearGradient
-          colors={[EmeraldSpectrum.emerald600, EmeraldSpectrum.emerald500]}
-          style={styles.statsGradient}
-        >
-          {userStatsLoading ? (
-            <View style={styles.statsLoadingContainer}>
-              <ActivityIndicator size="large" color="#FFFFFF" />
-              <Text style={styles.statsLoadingText}>Loading stats...</Text>
-            </View>
-          ) : (
-            <>
-              {/* XP and Level Row */}
-              <View style={styles.statsTopRow}>
-                <View style={styles.statsXPContainer}>
-                  <View style={styles.statsIconWrapper}>
-                    <Star size={24} color="#FFD700" fill="#FFD700" />
-                  </View>
-                  <View style={styles.statsTextContainer}>
-                    <Text style={styles.statsLabel}>
-                      {t("home.total_xp") || "Total XP"}
-                    </Text>
-                    <Text style={styles.statsValue}>{user?.current_xp}</Text>
-                  </View>
-                </View>
-                <View style={styles.statsLevelContainer}>
-                  <View style={styles.statsIconWrapper}>
-                    <Trophy size={24} color="#FFD700" fill="#FFD700" />
-                  </View>
-                  <View style={styles.statsTextContainer}>
-                    <Text style={styles.statsLabel}>
-                      {t("home.level") || "Level"}
-                    </Text>
-                    <Text style={styles.statsValue}>{user?.level || 1}</Text>
-                  </View>
-                </View>
-              </View>
-
-              {/* Divider */}
-              <View style={styles.statsDivider} />
-
-              {/* Bottom Statistics Row */}
-              <View style={styles.statsBottomRow}>
-                <View style={styles.statsItem}>
-                  <View style={styles.statsIconWrapper}>
-                    <Flame size={20} color="#FF6B35" />
-                  </View>
-                  <View style={styles.statsTextContainer}>
-                    <Text style={styles.statsSmallLabel}>
-                      {t("home.streak") || "Streak"}
-                    </Text>
-                    <Text style={styles.statsSmallValue}>
-                      {user?.current_streak || 0} days
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.statsItem}>
-                  <View style={styles.statsIconWrapper}>
-                    <Calendar size={20} color="#9B59B6" />
-                  </View>
-                  <View style={styles.statsTextContainer}>
-                    <Text style={styles.statsSmallLabel}>
-                      {t("home.best_streak") || "Best"}
-                    </Text>
-                    <Text style={styles.statsSmallValue}>
-                      {user?.best_streak || 0} days
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            </>
-          )}
-        </LinearGradient>
-      </View>
-    </View>
-  );
-
-  // NOW WE CAN HAVE CONDITIONAL LOGIC
-  if (initialLoading) {
-    return (
-      <LoadingScreen text={isRTL ? "טוען מידע..." : "Loading your data..."} />
-    );
-  }
-
-  // Show error state with retry option
-  if (dataError && retryCount > 0) {
-    return (
-      <View style={styles.errorContainer}>
-        <Text style={styles.errorText}>{dataError}</Text>
-        <TouchableOpacity
-          style={styles.retryButton}
-          onPress={() => loadAllData(true)}
-        >
-          <Text style={styles.retryButtonText}>Retry</Text>
-        </TouchableOpacity>
-      </View>
+      <LoadingScreen
+        text={isRTL ? "טוען נתונים..." : "Loading your dashboard..."}
+      />
     );
   }
 
   return (
-    <ErrorBoundary>
-      <SafeAreaView style={styles.container}>
-        <StatusBar
-          barStyle="light-content"
-          backgroundColor={EmeraldSpectrum.emerald600}
-        />
-
-        <XPNotification
-          visible={showXPNotification}
-          xpGained={xpNotificationData.xpGained}
-          leveledUp={xpNotificationData.leveledUp}
-          newLevel={xpNotificationData.newLevel}
-          newAchievements={xpNotificationData.newAchievements}
-          onHide={() => setShowXPNotification(false)}
-          language={language}
-        />
-
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              colors={[EmeraldSpectrum.emerald500]}
-              tintColor={EmeraldSpectrum.emerald500}
-            />
-          }
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }
+      >
+        {/* Header */}
+        <Animated.View
+          style={[
+            styles.header,
+            {
+              opacity: fadeAnim,
+              transform: [{ translateY: slideAnim }],
+            },
+          ]}
         >
-          {/* Header */}
-          <View style={styles.header}>
-            <View>
-              <Text style={styles.greeting}>
+          <View style={[styles.headerContent, isRTL && styles.headerContentRTL]}>
+            <View style={[styles.welcomeSection, isRTL && styles.welcomeSectionRTL]}>
+              <Text style={[styles.welcomeText, { color: colors.textSecondary }]}>
                 {t("home.welcome")}
-                {user?.name ? `, ${user.name}` : ""}!
               </Text>
-              <Text style={styles.subtitle}>
-                {t("home.track_goals") || "Let's track your goals today"}
+              <Text style={[styles.userName, { color: colors.text }]}>
+                {user?.name || "User"}! 👋
+              </Text>
+            </View>
+
+            <View style={[styles.levelBadge, { backgroundColor: colors.emerald500 }]}>
+              <Star size={16} color="#ffffff" />
+              <Text style={styles.levelText}>
+                {t("home.level")} {user?.level || 1}
               </Text>
             </View>
           </View>
+        </Animated.View>
 
-          {/* User Stats */}
-          {renderUserStats()}
-
-          {/* Main Goal Progress - Calories */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>
-              {t("home.goal_progress") || "Goal Progress"}
-            </Text>
-            <View style={styles.mainGoalContainer}>
-              <LinearGradient
-                colors={[
-                  EmeraldSpectrum.emerald600,
-                  EmeraldSpectrum.emerald500,
-                ]}
-                style={styles.mainGoalGradient}
-              >
-                <View style={styles.mainGoalContent}>
-                  <View style={styles.mainGoalHeader}>
-                    <Flame size={32} color="#FFFFFF" />
-                    <Text style={styles.mainGoalTitle}>
-                      {t("meals.calories") || "Calories"}
-                    </Text>
-                  </View>
-                  <View style={styles.mainGoalValues}>
-                    <Text style={styles.mainGoalCurrent}>
-                      {dailyGoals.calories.toLocaleString()}
-                    </Text>
-                    <Text style={styles.mainGoalTarget}>
-                      / {dailyGoals.targetCalories.toLocaleString()}{" "}
-                      {t("meals.kcal") || "kcal"}
-                    </Text>
-                  </View>
-                  <View style={styles.mainGoalProgress}>
-                    <View style={styles.mainGoalProgressBg}>
-                      <View
-                        style={[
-                          styles.mainGoalProgressFill,
-                          {
-                            width: `${Math.min(
-                              (dailyGoals.calories /
-                                dailyGoals.targetCalories) *
-                                100,
-                              100
-                            )}%`,
-                          },
-                        ]}
-                      />
-                    </View>
-                    <Text style={styles.mainGoalPercentage}>
-                      {Math.min(
-                        (dailyGoals.calories / dailyGoals.targetCalories) * 100,
-                        100
-                      ).toFixed(0)}
-                      %
-                    </Text>
-                  </View>
-                  <View style={styles.mainGoalRemaining}>
-                    <Text style={styles.mainGoalRemainingText}>
-                      {Math.max(
-                        dailyGoals.targetCalories - dailyGoals.calories,
-                        0
-                      )}{" "}
-                      {t("meals.kcal") || "kcal"}{" "}
-                      {t("home.remaining") || "remaining"}
-                    </Text>
-                    <View style={styles.mainGoalStatus}>
-                      <Clock size={16} color="rgba(255,255,255,0.8)" />
-                      <Text style={styles.mainGoalStatusText}>
-                        {hoursLeft} {t("home.hours_left") || "hours left"}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              </LinearGradient>
+        {/* Daily Goals Progress */}
+        <Animated.View
+          style={[
+            styles.goalsCard,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              opacity: fadeAnim,
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={[colors.emerald500 + "15", colors.emerald500 + "05"]}
+            style={styles.goalsGradient}
+          >
+            <View style={[styles.goalsHeader, isRTL && styles.goalsHeaderRTL]}>
+              <View style={styles.goalsIconContainer}>
+                <Target size={24} color={colors.emerald500} />
+              </View>
+              <Text style={[styles.goalsTitle, { color: colors.text }]}>
+                {t("home.track_goals")}
+              </Text>
             </View>
-          </View>
 
-          {/* Goal Gauges */}
-          <View style={styles.section}>
-            <View style={styles.goalGaugesContainer}>
-              {goalProgress.slice(1).map((goal, index) => (
-                <View key={index} style={styles.goalGaugeWrapper}>
-                  {renderGoalGauge(goal)}
-                </View>
-              ))}
-            </View>
-          </View>
-
-          {/* Water Tracking Section */}
-          <View style={styles.section}>
-            <View style={styles.waterTrackingContainer}>
-              <LinearGradient
-                colors={[
-                  EmeraldSpectrum.emerald500,
-                  EmeraldSpectrum.emerald600,
-                ]}
-                style={styles.waterTrackingGradient}
-              >
-                <View style={styles.waterTrackingHeader}>
-                  <Droplets size={24} color="#FFFFFF" />
-                  <Text style={styles.waterTrackingTitle}>
-                    {t("home.daily_water") || "Daily Water Intake"}
-                  </Text>
-                  <View style={styles.waterBadge}>
-                    <Text style={styles.waterBadgeText}>
-                      {optimisticWaterCups >= 10 ? "🏆" : "💧"}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.waterTrackingContent}>
-                  <View style={styles.waterValueContainer}>
-                    <Text style={styles.waterTrackingValue}>
-                      {optimisticWaterCups} / 10 {t("home.cups") || "cups"}
-                    </Text>
-                  </View>
-                  <Text style={styles.waterTrackingTarget}>
-                    {(optimisticWaterCups * 250).toLocaleString()} ml / 2,500 ml
+            <View style={styles.progressGrid}>
+              {/* Calories Progress */}
+              <View style={[styles.progressItem, { backgroundColor: colors.surface }]}>
+                <View style={styles.progressHeader}>
+                  <Flame size={16} color="#ef4444" />
+                  <Text style={[styles.progressLabel, { color: colors.text }]}>
+                    {t("common.calories")}
                   </Text>
                 </View>
+                <Text style={[styles.progressValue, { color: colors.text }]}>
+                  {Math.round(todayNutrition.calories)}
+                </Text>
+                <Text style={[styles.progressTarget, { color: colors.textSecondary }]}>
+                  / {dailyGoals.calories}
+                </Text>
+                <View style={[styles.progressBar, { backgroundColor: colors.border }]}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        backgroundColor: "#ef4444",
+                        width: `${Math.min(100, calorieProgress)}%`,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
 
+              {/* Water Progress */}
+              <View style={[styles.progressItem, { backgroundColor: colors.surface }]}>
+                <View style={styles.progressHeader}>
+                  <Droplets size={16} color="#3b82f6" />
+                  <Text style={[styles.progressLabel, { color: colors.text }]}>
+                    {t("home.water")}
+                  </Text>
+                </View>
+                <Text style={[styles.progressValue, { color: colors.text }]}>
+                  {waterIntake.cups_consumed}
+                </Text>
+                <Text style={[styles.progressTarget, { color: colors.textSecondary }]}>
+                  / 8 {t("home.cups")}
+                </Text>
+                <View style={[styles.progressBar, { backgroundColor: colors.border }]}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        backgroundColor: "#3b82f6",
+                        width: `${Math.min(100, waterProgress)}%`,
+                      },
+                    ]}
+                  />
+                </View>
+
+                {/* Water Controls */}
                 <View style={styles.waterControls}>
                   <TouchableOpacity
                     style={[
                       styles.waterButton,
-                      styles.waterButtonMinus,
-                      { opacity: optimisticWaterCups <= 0 ? 0.4 : 1 },
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                      waterIntake.cups_consumed <= 0 && styles.waterButtonDisabled,
                     ]}
-                    onPress={decrementWater}
-                    disabled={optimisticWaterCups <= 0}
-                    activeOpacity={0.7}
+                    onPress={() => updateWaterIntake(-1)}
+                    disabled={isUpdatingWater || waterIntake.cups_consumed <= 0}
                   >
-                    <Plus
-                      size={24}
-                      color="#FFFFFF"
-                      style={{ transform: [{ rotate: "45deg" }] }}
-                    />
+                    <Minus size={16} color={colors.emerald500} />
                   </TouchableOpacity>
-
-                  <View style={styles.waterProgress}>
-                    <View style={styles.waterProgressBg}>
-                      <View
-                        style={[
-                          styles.waterProgressFill,
-                          {
-                            width: `${Math.min(
-                              (optimisticWaterCups / 10) * 100,
-                              100
-                            )}%`,
-                            backgroundColor: "#FFFFFF",
-                          },
-                        ]}
-                      />
-                    </View>
-                    <Text style={styles.waterProgressText}>
-                      {Math.min((optimisticWaterCups / 10) * 100, 100).toFixed(
-                        0
-                      )}
-                      %
-                    </Text>
-                  </View>
 
                   <TouchableOpacity
                     style={[
                       styles.waterButton,
-                      styles.waterButtonPlus,
-                      { opacity: optimisticWaterCups >= 10 ? 0.4 : 1 },
+                      {
+                        backgroundColor: colors.emerald500,
+                      },
+                      waterIntake.cups_consumed >= 25 && styles.waterButtonDisabled,
                     ]}
-                    onPress={incrementWater}
-                    disabled={optimisticWaterCups >= 10}
-                    activeOpacity={0.7}
+                    onPress={() => updateWaterIntake(1)}
+                    disabled={isUpdatingWater || waterIntake.cups_consumed >= 25}
                   >
-                    <Plus size={24} color="#FFFFFF" />
-                  </TouchableOpacity>
-                </View>
-
-                <View style={styles.waterTrackingFooter}>
-                  <Text style={styles.waterTrackingRemaining}>
-                    {Math.max(10 - optimisticWaterCups, 0)}{" "}
-                    {t("home.cups") || "cups"}{" "}
-                    {t("home.remaining") || "remaining"}
-                  </Text>
-                  <Text style={styles.waterXP}>
-                    {optimisticWaterCups >= 8
-                      ? "🎉 +50 XP"
-                      : optimisticWaterCups >= 4
-                      ? "⭐ +25 XP"
-                      : optimisticWaterCups > 0
-                      ? "💧 +10 XP"
-                      : ""}
-                  </Text>
-                </View>
-              </LinearGradient>
-            </View>
-          </View>
-
-          {/* Status Indicator */}
-          <View style={styles.section}>
-            <View style={styles.statusContainer}>
-              <LinearGradient
-                colors={
-                  calorieStatus === "ahead"
-                    ? [
-                        EmeraldSpectrum.emerald500 + "15",
-                        EmeraldSpectrum.emerald500 + "05",
-                      ]
-                    : calorieStatus === "behind"
-                    ? ["#E74C3C15", "#E74C3C05"]
-                    : ["#F39C1215", "#F39C1205"]
-                }
-                style={styles.statusGradient}
-              >
-                <View style={styles.statusContent}>
-                  <View style={styles.statusIcon}>
-                    {calorieStatus === "ahead" ? (
-                      <TrendingUp
-                        size={24}
-                        color={EmeraldSpectrum.emerald500}
-                      />
-                    ) : calorieStatus === "behind" ? (
-                      <Target size={24} color="#E74C3C" />
+                    {isUpdatingWater ? (
+                      <ActivityIndicator size="small" color="#ffffff" />
                     ) : (
-                      <Award size={24} color="#F39C12" />
+                      <Plus size={16} color="#ffffff" />
                     )}
-                  </View>
-                  <View style={styles.statusInfo}>
-                    <Text style={styles.statusTitle}>
-                      {calorieStatus === "ahead"
-                        ? t("home.ahead_schedule") || "Ahead of Schedule"
-                        : calorieStatus === "behind"
-                        ? t("home.behind_schedule") || "Behind Schedule"
-                        : t("home.on_track") || "On Track"}
-                    </Text>
-                    <Text style={styles.statusDescription}>
-                      {calorieStatus === "ahead"
-                        ? t("home.ahead_description") ||
-                          "You're ahead of schedule - excellent!"
-                        : calorieStatus === "behind"
-                        ? t("home.behind_description") ||
-                          "Time to add a meal or snack"
-                        : t("home.track_description") ||
-                          "You're on track to reach your goal"}
-                    </Text>
-                  </View>
-                  <View style={styles.statusStreak}>
-                    <Text style={styles.statusStreakNumber}>
-                      {user?.current_streak || 0}
-                    </Text>
-                    <Text style={styles.statusStreakLabel}>
-                      {t("home.days") || "days"}
-                    </Text>
-                  </View>
-                </View>
-              </LinearGradient>
-            </View>
-          </View>
-
-          {/* Quick Actions */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>
-              {t("home.quick_actions") || "Quick Actions"}
-            </Text>
-            <View style={styles.quickActionsContainer}>
-              <TouchableOpacity
-                style={styles.quickActionButton}
-                onPress={() => router.push("/(tabs)/camera")}
-              >
-                <LinearGradient
-                  colors={[
-                    EmeraldSpectrum.emerald600,
-                    EmeraldSpectrum.emerald600 + "E6",
-                  ]}
-                  style={styles.quickActionGradient}
-                >
-                  <View style={styles.quickActionIconContainer}>
-                    <Camera size={22} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.quickActionText}>
-                    {t("home.add_meal") || "Add Meal"}
-                  </Text>
-                </LinearGradient>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.quickActionButton}
-                onPress={() => router.push("/(tabs)/food-scanner")}
-              >
-                <LinearGradient
-                  colors={[
-                    EmeraldSpectrum.emerald500,
-                    EmeraldSpectrum.emerald500 + "E6",
-                  ]}
-                  style={styles.quickActionGradient}
-                >
-                  <View style={styles.quickActionIconContainer}>
-                    <Target size={22} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.quickActionText}>
-                    {t("home.scan_meal") || "Scan Food"}
-                  </Text>
-                </LinearGradient>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.quickActionButton}
-                onPress={() => router.push("/(tabs)/statistics")}
-              >
-                <LinearGradient
-                  colors={[
-                    EmeraldSpectrum.emerald700,
-                    EmeraldSpectrum.emerald700 + "E6",
-                  ]}
-                  style={styles.quickActionGradient}
-                >
-                  <View style={styles.quickActionIconContainer}>
-                    <BarChart3 size={22} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.quickActionText}>
-                    {t("home.statistics") || "Statistics"}
-                  </Text>
-                </LinearGradient>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* Today's Summary */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>
-              {t("home.todays_summary") || "Today's Summary"}
-            </Text>
-            <View style={styles.mealsContainer}>
-              {isLoading ? (
-                <ActivityIndicator
-                  size="large"
-                  color={EmeraldSpectrum.emerald500}
-                  style={styles.loader}
-                />
-              ) : processedMealsData.recentMeals.length > 0 ? (
-                processedMealsData.recentMeals.map((meal, index) => (
-                  <TouchableOpacity
-                    key={meal.meal_id || `meal-${index}`}
-                    style={styles.mealCard}
-                    onPress={() => router.push("/(tabs)/history")}
-                  >
-                    <View style={styles.mealImageContainer}>
-                      {meal.image_url ? (
-                        <Image
-                          source={{ uri: meal.image_url }}
-                          style={styles.mealImage}
-                          resizeMode="cover"
-                        />
-                      ) : (
-                        <View style={styles.mealPlaceholder}>
-                          <Target size={32} color="rgba(255,255,255,0.6)" />
-                        </View>
-                      )}
-                    </View>
-                    <View style={styles.mealInfo}>
-                      <View style={styles.mealDetails}>
-                        <Text style={styles.mealName} numberOfLines={2}>
-                          {meal.name || t("meals.unknown_meal")}
-                        </Text>
-                        {meal.created_at && (
-                          <Text style={styles.mealTime}>
-                            {formatTime(meal.created_at)}
-                          </Text>
-                        )}
-                      </View>
-                      <View style={styles.mealCaloriesContainer}>
-                        <Text style={styles.mealCalories}>
-                          {meal.calories || 0} {t("meals.kcal") || "kcal"}
-                        </Text>
-                      </View>
-                    </View>
-                    <View style={styles.chevronContainer}>
-                      <ChevronLeft size={16} color="#BDC3C7" />
-                    </View>
                   </TouchableOpacity>
-                ))
-              ) : (
-                <View style={styles.emptyState}>
-                  <Target size={48} color="#ccc" />
-                  <Text style={styles.emptyText}>
-                    {t("meals.no_meals") || "No meals today"}
-                  </Text>
-                  <Text style={styles.emptySubtext}>
-                    {t("home.add_meal_hint") ||
-                      "Add your first meal to get started"}
-                  </Text>
                 </View>
-              )}
+              </View>
+            </View>
+          </LinearGradient>
+        </Animated.View>
+
+        {/* User Stats */}
+        <Animated.View
+          style={[
+            styles.statsCard,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              opacity: fadeAnim,
+            },
+          ]}
+        >
+          <View style={[styles.statsHeader, isRTL && styles.statsHeaderRTL]}>
+            <Text style={[styles.statsTitle, { color: colors.text }]}>
+              {t("home.user_stats")}
+            </Text>
+            <TouchableOpacity
+              onPress={() => router.push("/(tabs)/statistics")}
+              style={styles.viewAllButton}
+            >
+              <Text style={[styles.viewAllText, { color: colors.emerald500 }]}>
+                View All
+              </Text>
+              <ChevronRight size={16} color={colors.emerald500} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.statsGrid}>
+            <View style={[styles.statItem, { backgroundColor: colors.surface }]}>
+              <View style={styles.statIconContainer}>
+                <Zap size={20} color="#f59e0b" />
+              </View>
+              <Text style={[styles.statValue, { color: colors.text }]}>
+                {userStats.totalPoints}
+              </Text>
+              <Text style={[styles.statLabel, { color: colors.textSecondary }]}>
+                {t("home.total_xp")}
+              </Text>
+            </View>
+
+            <View style={[styles.statItem, { backgroundColor: colors.surface }]}>
+              <View style={styles.statIconContainer}>
+                <Activity size={20} color={colors.emerald500} />
+              </View>
+              <Text style={[styles.statValue, { color: colors.text }]}>
+                {userStats.current_streak}
+              </Text>
+              <Text style={[styles.statLabel, { color: colors.textSecondary }]}>
+                {t("home.streak")}
+              </Text>
+            </View>
+
+            <View style={[styles.statItem, { backgroundColor: colors.surface }]}>
+              <View style={styles.statIconContainer}>
+                <Trophy size={20} color="#8b5cf6" />
+              </View>
+              <Text style={[styles.statValue, { color: colors.text }]}>
+                {userStats.totalAchievements}
+              </Text>
+              <Text style={[styles.statLabel, { color: colors.textSecondary }]}>
+                Achievements
+              </Text>
+            </View>
+
+            <View style={[styles.statItem, { backgroundColor: colors.surface }]}>
+              <View style={styles.statIconContainer}>
+                <Heart size={20} color="#ef4444" />
+              </View>
+              <Text style={[styles.statValue, { color: colors.text }]}>
+                {userStats.totalMeals}
+              </Text>
+              <Text style={[styles.statLabel, { color: colors.textSecondary }]}>
+                Total Meals
+              </Text>
             </View>
           </View>
-        </ScrollView>
-      </SafeAreaView>
-    </ErrorBoundary>
-  );
-});
+        </Animated.View>
 
-export default HomeScreen;
+        {/* Quick Actions */}
+        <Animated.View
+          style={[
+            styles.actionsCard,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              opacity: fadeAnim,
+            },
+          ]}
+        >
+          <Text style={[styles.actionsTitle, { color: colors.text }]}>
+            {t("home.quick_actions")}
+          </Text>
+
+          <View style={styles.actionsGrid}>
+            <TouchableOpacity
+              style={[styles.actionButton, { backgroundColor: colors.emerald500 }]}
+              onPress={() => router.push("/(tabs)/camera")}
+            >
+              <Camera size={24} color="#ffffff" />
+              <Text style={styles.actionButtonText}>
+                {t("home.scan_meal")}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.actionButton,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.emerald500,
+                  borderWidth: 2,
+                },
+              ]}
+              onPress={() => router.push("/(tabs)/statistics")}
+            >
+              <TrendingUp size={24} color={colors.emerald500} />
+              <Text style={[styles.actionButtonText, { color: colors.emerald500 }]}>
+                {t("home.statistics")}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </Animated.View>
+
+        {/* Recent Meals */}
+        <Animated.View
+          style={[
+            styles.recentMealsCard,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              opacity: fadeAnim,
+            },
+          ]}
+        >
+          <View style={[styles.recentMealsHeader, isRTL && styles.recentMealsHeaderRTL]}>
+            <Text style={[styles.recentMealsTitle, { color: colors.text }]}>
+              {t("home.todays_summary")}
+            </Text>
+            <TouchableOpacity
+              onPress={() => router.push("/(tabs)/history")}
+              style={styles.viewAllButton}
+            >
+              <Text style={[styles.viewAllText, { color: colors.emerald500 }]}>
+                View All
+              </Text>
+              <ChevronRight size={16} color={colors.emerald500} />
+            </TouchableOpacity>
+          </View>
+
+          {todayNutrition.mealCount > 0 ? (
+            <View style={styles.nutritionSummary}>
+              <View style={styles.nutritionRow}>
+                <View style={[styles.nutritionItem, { backgroundColor: colors.surface }]}>
+                  <Text style={[styles.nutritionValue, { color: colors.text }]}>
+                    {Math.round(todayNutrition.calories)}
+                  </Text>
+                  <Text style={[styles.nutritionLabel, { color: colors.textSecondary }]}>
+                    Calories
+                  </Text>
+                </View>
+                <View style={[styles.nutritionItem, { backgroundColor: colors.surface }]}>
+                  <Text style={[styles.nutritionValue, { color: colors.text }]}>
+                    {Math.round(todayNutrition.protein)}g
+                  </Text>
+                  <Text style={[styles.nutritionLabel, { color: colors.textSecondary }]}>
+                    Protein
+                  </Text>
+                </View>
+                <View style={[styles.nutritionItem, { backgroundColor: colors.surface }]}>
+                  <Text style={[styles.nutritionValue, { color: colors.text }]}>
+                    {Math.round(todayNutrition.carbs)}g
+                  </Text>
+                  <Text style={[styles.nutritionLabel, { color: colors.textSecondary }]}>
+                    Carbs
+                  </Text>
+                </View>
+                <View style={[styles.nutritionItem, { backgroundColor: colors.surface }]}>
+                  <Text style={[styles.nutritionValue, { color: colors.text }]}>
+                    {Math.round(todayNutrition.fat)}g
+                  </Text>
+                  <Text style={[styles.nutritionLabel, { color: colors.textSecondary }]}>
+                    Fat
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.emptyMeals}>
+              <Sparkles size={48} color={colors.textSecondary} />
+              <Text style={[styles.emptyMealsText, { color: colors.textSecondary }]}>
+                No meals logged today
+              </Text>
+              <Text style={[styles.emptyMealsSubtext, { color: colors.textSecondary }]}>
+                Start by scanning your first meal!
+              </Text>
+            </View>
+          )}
+        </Animated.View>
+      </ScrollView>
+
+      {/* XP Notification */}
+      <XPNotification
+        visible={showXPNotification}
+        xpGained={xpNotificationData.xpGained}
+        leveledUp={xpNotificationData.leveledUp}
+        newLevel={xpNotificationData.newLevel}
+        newAchievements={xpNotificationData.newAchievements}
+        onHide={() => setShowXPNotification(false)}
+        language={language}
+      />
+    </SafeAreaView>
+  );
+}
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#FAFBFC",
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 20,
+    paddingBottom: 40,
   },
   header: {
+    marginBottom: 24,
+  },
+  headerContent: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 24,
-    paddingVertical: 24,
   },
-  greeting: {
-    fontSize: 28,
-    fontWeight: "bold",
-    color: "#1A202C",
-    letterSpacing: -0.5,
+  headerContentRTL: {
+    flexDirection: "row-reverse",
   },
-  subtitle: {
-    fontSize: 15,
-    color: "#718096",
-    marginTop: 4,
-    lineHeight: 20,
-  },
-  headerIcons: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  iconButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "#FFFFFF",
-    justifyContent: "center",
-    alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-  },
-  section: {
-    paddingHorizontal: 24,
-    marginBottom: 32,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: "600",
-    color: "#1A202C",
-    marginBottom: 20,
-    letterSpacing: -0.3,
-  },
-
-  // Enhanced User Stats Styles
-  statsMainContainer: {
-    borderRadius: 24,
-    overflow: "hidden",
-    shadowColor: EmeraldSpectrum.emerald600,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
-  },
-  statsGradient: {
-    padding: 24,
-  },
-  statsLoadingContainer: {
-    alignItems: "center",
-    paddingVertical: 20,
-  },
-  statsLoadingText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    marginTop: 12,
-    fontWeight: "500",
-  },
-  statsTopRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginBottom: 20,
-  },
-  statsXPContainer: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    marginRight: 16,
-  },
-  statsLevelContainer: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  statsIconWrapper: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "rgba(255,255,255,0.2)",
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 12,
-  },
-  statsTextContainer: {
+  welcomeSection: {
     flex: 1,
   },
-  statsLabel: {
-    fontSize: 14,
-    color: "rgba(255,255,255,0.9)",
-    fontWeight: "500",
-    marginBottom: 2,
+  welcomeSectionRTL: {
+    alignItems: "flex-end",
   },
-  statsValue: {
-    fontSize: 24,
-    fontWeight: "bold",
-    color: "#FFFFFF",
-  },
-  statsDivider: {
-    height: 1,
-    backgroundColor: "rgba(255,255,255,0.3)",
-    marginVertical: 16,
-  },
-  statsBottomRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-  statsItem: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    marginHorizontal: 4,
-  },
-  statsSmallLabel: {
-    fontSize: 12,
-    color: "rgba(255,255,255,0.8)",
-    fontWeight: "500",
-    marginBottom: 2,
-  },
-  statsSmallValue: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#FFFFFF",
-  },
-  statsErrorBanner: {
-    backgroundColor: "rgba(231, 76, 60, 0.1)",
-    borderLeftWidth: 4,
-    borderLeftColor: "#E74C3C",
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 16,
-  },
-  statsErrorText: {
-    color: "#E74C3C",
-    fontSize: 13,
-    fontWeight: "500",
-  },
-
-  // Main Goal Progress
-  mainGoalContainer: {
-    borderRadius: 24,
-    overflow: "hidden",
-    shadowColor: EmeraldSpectrum.emerald600,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 12,
-  },
-  mainGoalGradient: {
-    padding: 24,
-  },
-  mainGoalContent: {
-    alignItems: "center",
-  },
-  mainGoalHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  mainGoalTitle: {
-    fontSize: 20,
-    fontWeight: "600",
-    color: "#FFFFFF",
-    marginLeft: 12,
-  },
-  mainGoalValues: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    marginBottom: 16,
-  },
-  mainGoalCurrent: {
-    fontSize: 48,
-    fontWeight: "bold",
-    color: "#FFFFFF",
-  },
-  mainGoalTarget: {
-    fontSize: 18,
-    color: "rgba(255,255,255,0.8)",
-    marginLeft: 8,
-  },
-  mainGoalProgress: {
-    flexDirection: "row",
-    alignItems: "center",
-    width: "100%",
-    marginBottom: 16,
-  },
-  mainGoalProgressBg: {
-    flex: 1,
-    height: 8,
-    backgroundColor: "rgba(255,255,255,0.3)",
-    borderRadius: 4,
-    overflow: "hidden",
-    marginRight: 12,
-  },
-  mainGoalProgressFill: {
-    height: "100%",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 4,
-  },
-  mainGoalPercentage: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#FFFFFF",
-    minWidth: 40,
-  },
-  mainGoalRemaining: {
-    alignItems: "center",
-  },
-  mainGoalRemainingText: {
+  welcomeText: {
     fontSize: 16,
     fontWeight: "500",
-    color: "rgba(255,255,255,0.9)",
-    marginBottom: 8,
-  },
-  mainGoalStatus: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  mainGoalStatusText: {
-    fontSize: 14,
-    color: "rgba(255,255,255,0.8)",
-    marginLeft: 6,
-  },
-
-  // Goal Gauges
-  goalGaugesContainer: {
-    gap: 16,
-  },
-  goalGaugeWrapper: {
-    width: "100%",
-  },
-  gaugeContainer: {
-    borderRadius: 16,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-  },
-  gaugeGradient: {
-    padding: 20,
-  },
-  gaugeHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  gaugeIconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "rgba(255,255,255,0.8)",
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 16,
-  },
-  gaugeInfo: {
-    flex: 1,
-  },
-  gaugeLabel: {
-    fontSize: 16,
-    fontWeight: "500",
-    color: "#2C3E50",
     marginBottom: 4,
   },
-  gaugeCurrent: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#2C3E50",
-  },
-  gaugePercentage: {
-    alignItems: "center",
-  },
-  gaugePercentageText: {
+  userName: {
     fontSize: 24,
-    fontWeight: "bold",
+    fontWeight: "700",
   },
-  gaugeProgressContainer: {
-    marginBottom: 12,
-  },
-  gaugeProgressBg: {
-    height: 8,
-    backgroundColor: "rgba(0,0,0,0.1)",
-    borderRadius: 4,
-    overflow: "hidden",
-  },
-  gaugeProgressFill: {
-    height: "100%",
-    borderRadius: 4,
-  },
-  gaugeFooter: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  gaugeTarget: {
-    fontSize: 14,
-    color: "#7F8C8D",
-  },
-  gaugeRemaining: {
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  completedContainer: {
+  levelBadge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    marginTop: 2,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    gap: 4,
   },
-  completedText: {
-    fontSize: 14,
+  levelText: {
+    fontSize: 12,
     fontWeight: "600",
-    color: "green",
+    color: "#ffffff",
   },
-
-  // Water Tracking
-  waterTrackingContainer: {
-    borderRadius: 24,
+  goalsCard: {
+    borderRadius: 20,
+    marginBottom: 20,
     overflow: "hidden",
-    shadowColor: EmeraldSpectrum.emerald500,
+    borderWidth: 1,
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.1,
     shadowRadius: 12,
+    elevation: 5,
   },
-  waterTrackingGradient: {
-    padding: 24,
+  goalsGradient: {
+    padding: 20,
   },
-  waterTrackingHeader: {
+  goalsHeader: {
     flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  waterTrackingTitle: {
-    fontSize: 20,
-    fontWeight: "600",
-    color: "#FFFFFF",
-    marginLeft: 12,
-    flex: 1,
-  },
-  waterBadge: {
-    backgroundColor: "rgba(255,255,255,0.2)",
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  waterBadgeText: {
-    fontSize: 16,
-  },
-  waterTrackingContent: {
     alignItems: "center",
     marginBottom: 20,
+    gap: 12,
   },
-  waterTrackingValue: {
-    fontSize: 36,
-    fontWeight: "bold",
-    color: "#FFFFFF",
+  goalsHeaderRTL: {
+    flexDirection: "row-reverse",
   },
-  waterTrackingTarget: {
-    fontSize: 16,
-    color: "rgba(255,255,255,0.8)",
-    marginTop: 4,
-  },
-  waterControls: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  waterButton: {
+  goalsIconContainer: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "rgba(255,255,255,0.2)",
+    backgroundColor: "rgba(16, 185, 129, 0.15)",
     justifyContent: "center",
     alignItems: "center",
   },
-  waterProgress: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    marginHorizontal: 16,
-  },
-  waterProgressBg: {
-    flex: 1,
-    height: 8,
-    backgroundColor: "rgba(255,255,255,0.3)",
-    borderRadius: 4,
-    overflow: "hidden",
-    marginRight: 12,
-  },
-  waterProgressFill: {
-    height: "100%",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 4,
-  },
-  waterProgressText: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#FFFFFF",
-    minWidth: 35,
-  },
-  waterTrackingFooter: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  waterTrackingRemaining: {
-    fontSize: 14,
-    color: "rgba(255,255,255,0.9)",
-  },
-  waterXP: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#FFFFFF",
-  },
-
-  // Status Container
-  statusContainer: {
-    borderRadius: 16,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-  },
-  statusGradient: {
-    padding: 20,
-  },
-  statusContent: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  statusIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: "rgba(255,255,255,0.8)",
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 16,
-  },
-  statusInfo: {
-    flex: 1,
-  },
-  statusTitle: {
+  goalsTitle: {
     fontSize: 18,
-    fontWeight: "600",
-    color: "#2C3E50",
-    marginBottom: 4,
+    fontWeight: "700",
   },
-  statusDescription: {
-    fontSize: 14,
-    color: "#7F8C8D",
-    lineHeight: 20,
-  },
-  statusStreak: {
-    alignItems: "center",
-  },
-  statusStreakNumber: {
-    fontSize: 24,
-    fontWeight: "bold",
-    color: EmeraldSpectrum.emerald600,
-  },
-  statusStreakLabel: {
-    fontSize: 12,
-    color: "#7F8C8D",
-  },
-
-  // Quick Actions
-  quickActionsContainer: {
+  progressGrid: {
     flexDirection: "row",
     gap: 12,
   },
-  quickActionButton: {
+  progressItem: {
     flex: 1,
+    padding: 16,
     borderRadius: 16,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
-  },
-  quickActionGradient: {
-    padding: 20,
     alignItems: "center",
-    minHeight: 88,
-    justifyContent: "center",
   },
-  quickActionIconContainer: {
+  progressHeader: {
+    flexDirection: "row",
+    alignItems: "center",
     marginBottom: 8,
+    gap: 4,
   },
-  quickActionText: {
-    fontSize: 13,
-    fontWeight: "500",
-    color: "#FFFFFF",
-    textAlign: "center",
-    lineHeight: 16,
-  },
-
-  // Meals
-  mealsContainer: {
-    gap: 12,
-  },
-  mealCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    overflow: "hidden",
-  },
-  mealImageContainer: {
-    width: 72,
-    height: 72,
-    borderRadius: 12,
-    overflow: "hidden",
-    margin: 12,
-  },
-  mealImage: {
-    width: "100%",
-    height: "100%",
-  },
-  mealPlaceholder: {
-    width: "100%",
-    height: "100%",
-    backgroundColor: "#F7FAFC",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  mealInfo: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingRight: 16,
-  },
-  mealDetails: {
-    flex: 1,
-  },
-  mealName: {
-    fontSize: 16,
-    fontWeight: "500",
-    color: "#1A202C",
-    lineHeight: 20,
-  },
-  mealTime: {
-    fontSize: 13,
-    color: "#718096",
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  mealCaloriesContainer: {
-    marginRight: 8,
-  },
-  mealCalories: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: EmeraldSpectrum.emerald600,
-  },
-  chevronContainer: {
-    paddingRight: 16,
-  },
-
-  // States
-  emptyState: {
-    alignItems: "center",
-    padding: 30,
-  },
-  emptyText: {
-    fontSize: 16,
-    color: "#666",
-    marginTop: 10,
-    marginBottom: 4,
-    textAlign: "center",
-  },
-  emptySubtext: {
-    fontSize: 14,
-    color: "#999",
-    textAlign: "center",
-  },
-  loader: {
-    marginTop: 20,
-  },
-  centered: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "#FAFBFC",
-  },
-  loadingText: {
-    marginTop: 10,
-    fontSize: 16,
-    color: "#666",
-  },
-  waterDisplay: {
-    alignItems: "center",
-    justifyContent: "center",
-    minWidth: 60,
-    position: "relative",
-  },
-  syncIndicator: {
-    position: "absolute",
-    bottom: -4,
-    right: -4,
-  },
-  syncingText: {
-    fontSize: 10,
-    fontStyle: "italic",
-  },
-  errorNotification: {
-    marginTop: 8,
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#fecaca",
-  },
-  errorContent: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 8,
-  },
-  errorText: {
-    fontSize: 12,
-    flex: 1,
-    lineHeight: 16,
-  },
-  errorActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  errorButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  errorButtonText: {
-    color: "#ffffff",
+  progressLabel: {
     fontSize: 12,
     fontWeight: "600",
+    textTransform: "uppercase",
   },
-  errorDismissButton: {
-    padding: 4,
+  progressValue: {
+    fontSize: 20,
+    fontWeight: "800",
+    marginBottom: 2,
   },
-
-  // Enhanced Water Tracking Styles
-  waterValueContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
+  progressTarget: {
+    fontSize: 12,
     marginBottom: 8,
   },
-  syncText: {
-    color: "rgba(255,255,255,0.9)",
-    fontSize: 12,
-    marginLeft: 4,
-    fontWeight: "500",
+  progressBar: {
+    width: "100%",
+    height: 4,
+    borderRadius: 2,
+    overflow: "hidden",
   },
-  waterButtonPlus: {
-    backgroundColor: "rgba(255,255,255,0.25)",
-    borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.3)",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
+  progressFill: {
+    height: "100%",
+    borderRadius: 2,
   },
-  waterButtonMinus: {
-    backgroundColor: "rgba(255,255,255,0.15)",
-    borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.2)",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-  },
-  waterErrorContainer: {
+  waterControls: {
+    flexDirection: "row",
     marginTop: 12,
-    padding: 12,
-    backgroundColor: "rgba(231, 76, 60, 0.1)",
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "rgba(231, 76, 60, 0.3)",
+    gap: 8,
   },
-  waterErrorText: {
-    color: "rgba(255,255,255,0.9)",
-    fontSize: 13,
-    textAlign: "center",
-    marginBottom: 8,
-    fontWeight: "500",
-  },
-  waterErrorActions: {
-    flexDirection: "row",
-    justifyContent: "center",
-    gap: 12,
-  },
-  retryButton: {
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    backgroundColor: EmeraldSpectrum.emerald600,
-    borderRadius: 6,
-  },
-  retryButtonText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  dismissButton: {
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    backgroundColor: "rgba(255,255,255,0.2)",
-    borderRadius: 6,
-  },
-  dismissButtonText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "500",
-  },
-  errorContainer: {
-    flex: 1,
+  waterButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     justifyContent: "center",
     alignItems: "center",
+    borderWidth: 1,
+  },
+  waterButtonDisabled: {
+    opacity: 0.5,
+  },
+  statsCard: {
+    borderRadius: 20,
     padding: 20,
-    backgroundColor: "#FAFBFC",
+    marginBottom: 20,
+    borderWidth: 1,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  statsHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 16,
+  },
+  statsHeaderRTL: {
+    flexDirection: "row-reverse",
+  },
+  statsTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  viewAllButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  viewAllText: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  statsGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+  },
+  statItem: {
+    flex: 1,
+    minWidth: (screenWidth - 64) / 2,
+    padding: 16,
+    borderRadius: 16,
+    alignItems: "center",
+  },
+  statIconContainer: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "rgba(255, 255, 255, 0.8)",
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  statValue: {
+    fontSize: 20,
+    fontWeight: "800",
+    marginBottom: 4,
+  },
+  statLabel: {
+    fontSize: 12,
+    fontWeight: "500",
+    textAlign: "center",
+  },
+  actionsCard: {
+    borderRadius: 20,
+    padding: 20,
+    marginBottom: 20,
+    borderWidth: 1,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  actionsTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    marginBottom: 16,
+  },
+  actionsGrid: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  actionButton: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 16,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    gap: 8,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  actionButtonText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#ffffff",
+  },
+  recentMealsCard: {
+    borderRadius: 20,
+    padding: 20,
+    marginBottom: 20,
+    borderWidth: 1,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  recentMealsHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 16,
+  },
+  recentMealsHeaderRTL: {
+    flexDirection: "row-reverse",
+  },
+  recentMealsTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  nutritionSummary: {
+    marginTop: 8,
+  },
+  nutritionRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  nutritionItem: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+  nutritionValue: {
+    fontSize: 16,
+    fontWeight: "700",
+    marginBottom: 4,
+  },
+  nutritionLabel: {
+    fontSize: 11,
+    fontWeight: "500",
+    textTransform: "uppercase",
+  },
+  emptyMeals: {
+    alignItems: "center",
+    paddingVertical: 32,
+    gap: 12,
+  },
+  emptyMealsText: {
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  emptyMealsSubtext: {
+    fontSize: 14,
+    textAlign: "center",
   },
 });

@@ -6,11 +6,13 @@ import { mealAnalysisSchema, mealUpdateSchema } from "../types/nutrition";
 import { NutritionService } from "../services/nutrition";
 import { StatisticsService } from "../services/statistics";
 import { AchievementService } from "../services/achievements";
+import { updateWaterIntakeWithLock } from "../services/nutrition";
 
 const router = Router();
 
 const waterIntakeSchema = z.object({
   cups_consumed: z.number().min(0).max(25),
+  increment: z.number().min(-10).max(10).optional(), // For incremental updates
   date: z.string().optional(),
 });
 
@@ -41,51 +43,46 @@ router.post(
         });
       }
 
-      const { cups_consumed, date } = validationResult.data;
+      const { cups_consumed, increment, date } = validationResult.data;
       const trackingDate = date ? new Date(date) : new Date();
 
-      // Limit water intake to maximum goal (10 cups/2500ml)
-      const maxCups = 10;
-      const limitedCups = Math.min(cups_consumed, maxCups);
-      const limitedMilliliters = limitedCups * 250;
-
-      // Set date to start of day for consistent comparison
-      const startOfDay = new Date(
-        trackingDate.getFullYear(),
-        trackingDate.getMonth(),
-        trackingDate.getDate()
-      );
-
-      // Use upsert to handle potential race conditions
-      const waterRecord = await prisma.waterIntake.upsert({
-        where: {
-          user_id_date: {
-            user_id: userId,
-            date: startOfDay,
+      // Use the new locking mechanism for water updates
+      let waterRecord;
+      
+      if (increment !== undefined) {
+        // Use incremental update with proper locking
+        waterRecord = await updateWaterIntakeWithLock(userId, increment, trackingDate);
+      } else {
+        // Use absolute update with proper locking
+        const currentRecord = await prisma.waterIntake.findUnique({
+          where: {
+            user_id_date: {
+              user_id: userId,
+              date: new Date(
+                trackingDate.getFullYear(),
+                trackingDate.getMonth(),
+                trackingDate.getDate()
+              ),
+            },
           },
-        },
-        update: {
-          cups_consumed: limitedCups,
-          milliliters_consumed: limitedMilliliters,
-          updated_at: new Date(),
-        },
-        create: {
-          user_id: userId,
-          date: startOfDay,
-          cups_consumed: limitedCups,
-          milliliters_consumed: limitedMilliliters,
-        },
-      });
+        });
+        
+        const targetCups = Math.max(0, Math.min(25, cups_consumed));
+        const currentCups = currentRecord?.cups_consumed || 0;
+        const incrementNeeded = targetCups - currentCups;
+        
+        waterRecord = await updateWaterIntakeWithLock(userId, incrementNeeded, trackingDate);
+      }
 
       // Calculate XP based on water intake
       let xpAwarded = 0;
-      const waterGoalComplete = limitedCups >= 8;
+      const waterGoalComplete = waterRecord.cups_consumed >= 8;
 
-      if (limitedCups >= 8) {
+      if (waterRecord.cups_consumed >= 8) {
         xpAwarded = 25; // 25 XP for completing 8+ cups goal
-      } else if (limitedCups >= 4) {
+      } else if (waterRecord.cups_consumed >= 4) {
         xpAwarded = 15; // 15 XP for partial progress
-      } else if (limitedCups > 0) {
+      } else if (waterRecord.cups_consumed > 0) {
         xpAwarded = 5; // 5 XP for any progress
       }
 
